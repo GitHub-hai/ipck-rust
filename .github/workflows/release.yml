@@ -1,0 +1,118 @@
+name: Release
+
+on:
+  push:
+    tags:
+      - 'v*'
+
+env:
+  CARGO_TERM_COLOR: always
+
+jobs:
+  build:
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          # Linux: static musl binaries
+          - target: x86_64-unknown-linux-musl
+            artifact: ipck-linux-amd64
+            archive: tar.gz
+            binary: ipck
+          - target: aarch64-unknown-linux-musl
+            artifact: ipck-linux-arm64
+            archive: tar.gz
+            binary: ipck
+          # Windows: cross-compiled from Linux (no extra system DLLs required)
+          - target: x86_64-pc-windows-gnu
+            artifact: ipck-windows-amd64
+            archive: zip
+            binary: ipck.exe
+          # macOS
+          - target: x86_64-apple-darwin
+            artifact: ipck-darwin-amd64
+            archive: tar.gz
+            binary: ipck
+          - target: aarch64-apple-darwin
+            artifact: ipck-darwin-arm64
+            archive: tar.gz
+            binary: ipck
+
+    runs-on: ubuntu-latest
+
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+
+      - name: Install Rust toolchain
+        uses: dtolnay/rust-toolchain@stable
+        with:
+          targets: ${{ matrix.target }}
+
+      - name: Install cross linker (Linux non-native targets)
+        if: matrix.target == 'aarch64-unknown-linux-musl'
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y gcc-aarch64-linux-gnu
+          echo "CARGO_TARGET_AARCH64_UNKNOWN_LINUX_MUSL_LINKER=aarch64-linux-gnu-gcc" >> "$GITHUB_ENV"
+
+      - name: Cache cargo
+        uses: Swatinem/rust-cache@v2
+        with:
+          key: ${{ matrix.target }}
+
+      - name: Test
+        if: matrix.target == 'x86_64-unknown-linux-musl'
+        run: cargo test --locked
+
+      - name: Build
+        env:
+          IPCK_VERSION: ${{ github.ref_name }}
+        run: cargo build --locked --release --target ${{ matrix.target }}
+
+      - name: Package (tar.gz)
+        if: matrix.archive == 'tar.gz'
+        run: |
+          mkdir -p dist
+          cp "target/${{ matrix.target }}/release/${{ matrix.binary }}" "dist/${{ matrix.artifact }}"
+          tar -czf "dist/${{ matrix.artifact }}.tar.gz" -C dist "${{ matrix.artifact }}"
+          rm "dist/${{ matrix.artifact }}"
+
+      - name: Package (zip)
+        if: matrix.archive == 'zip'
+        run: |
+          mkdir -p dist
+          cp "target/${{ matrix.target }}/release/${{ matrix.binary }}" "dist/${{ matrix.artifact }}.exe"
+          cd dist && zip "${{ matrix.artifact }}.zip" "${{ matrix.artifact }}.exe" && rm "${{ matrix.artifact }}.exe"
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: ${{ matrix.artifact }}
+          path: dist/*
+
+  release:
+    needs: build
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          path: dist
+          merge-multiple: true
+
+      - name: Checksums
+        run: |
+          cd dist && sha256sum * > sha256sums.txt && ls -lh
+
+      - name: Create Release
+        uses: softprops/action-gh-release@v2
+        with:
+          files: |
+            dist/ipck-*
+            dist/sha256sums.txt
+          draft: false
+          generate_release_notes: true
+        env:
+          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}

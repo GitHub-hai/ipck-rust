@@ -1,0 +1,10 @@
+[target.aarch64-unknown-linux-musl]
+linker = "zig"
+rustflags = [
+  "-C", "linker-flavor=gcc",
+  "-C", "link-arg=-target",
+  "-C", "link-arg=aarch64-linux-musl"
+]
+
+[target.x86_64-pc-windows-gnu]
+linker = "x86_64-w64-mingw32-gcc"

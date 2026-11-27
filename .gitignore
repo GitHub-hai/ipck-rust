@@ -1,0 +1,31 @@
+# Rust 构建产物
+/target/
+
+# 构建脚本拷出的成品（由 make build / scripts/build_bin.sh 生成，不提交二进制）
+/bin/
+/dist/
+scripts/bin/
+
+# 程序运行产物
+ipck_result*.log
+ipck_result*.csv
+ipck_result*.json
+
+# 临时文件
+*.o
+*.a
+*.rs.bk
+*.pdb
+*.tmp
+*.orig
+*.rej
+
+# 编辑器 / 系统
+.idea/
+.vscode/
+*.swp
+.DS_Store
+Thumbs.db
+.claude/
+
+# 其余测试配置需入库：Cargo.lock、test.conf、.cargo/config.toml、.github/

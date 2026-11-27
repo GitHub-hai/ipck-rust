@@ -1,0 +1,22 @@
+# SPDX-License-Identifier: MIT
+# Copyright (c) 2025 WU GUOHAI
+
+[package]
+name = "ipck"
+version = "0.1.0"
+edition = "2021"
+rust-version = "1.75"
+description = "TCP/UDP port checker (Rust rewrite of ipck): single probe, batch test and listener modes"
+license = "MIT"
+readme = "README.md"
+
+[dependencies]
+# Only used for batch-mode JSON output.
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
+
+[profile.release]
+opt-level = 3
+lto = true
+strip = true
+codegen-units = 1
