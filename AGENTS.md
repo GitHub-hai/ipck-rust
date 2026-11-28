@@ -4,7 +4,7 @@
 
 ## 项目定位
 
-`ipck` 是 Go 项目 [`../ipck`](../ipck) 的 Rust 重写：TCP/UDP 端口探测器，支持
+`ipck` 是 Go 项目 [`ipck`](https://github.com/GitHub-hai/ipck) 的 Rust 重写：TCP/UDP 端口探测器，支持
 单次探测 / 配置文件批量测试（标准、批量两种模式）/ TCP、UDP 监听服务。
 **目标是与 Go 版行为一致**，不是"借机优化"。参数语义、配置文件格式、
 屏幕输出、CSV/JSON 文件格式都必须与 Go 版保持字节级兼容，除非有明确理由并在
