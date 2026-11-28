@@ -1,6 +1,6 @@
 # IP Checker (ipck-rust) 🔍
 
-Rust rewrite of [ipck](../ipck/) — TCP/UDP port checker with single-probe, batch-test and listener modes.
+Rust rewrite of [ipck](https://github.com/GitHub-hai/ipck) — TCP/UDP port checker with single-probe, batch-test and listener modes.
 行为、命令行参数、输出文件格式与 Go 版一致，可平替使用。
 
 ![Rust](https://img.shields.io/badge/Rust-1.75+-000000?logo=rust)
