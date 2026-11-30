@@ -18,7 +18,7 @@ use super::{clamp_timeout, run_probe, Config, MAX_STANDARD_THREADS};
 
 pub fn run(cfg: &Config) -> io::Result<()> {
     let mut writer = Writer::new("ipck_result.log", csv_path(cfg.save_csv).as_deref(), None)?;
-    let results = probe_all(cfg, clamp_timeout(cfg.timeout));
+    let results = probe_all(cfg, clamp_timeout(cfg.timeout), cfg.retries);
 
     let stdout = io::stdout();
     let mut out = stdout.lock();
@@ -42,7 +42,7 @@ fn csv_path(save_csv: bool) -> Option<&'static str> {
 }
 
 /// Probes every entry, returning results in input order.
-fn probe_all(cfg: &Config, timeout: Duration) -> Vec<Option<Result>> {
+fn probe_all(cfg: &Config, timeout: Duration, retries: usize) -> Vec<Option<Result>> {
     let total = cfg.entries.len();
     let mut results = vec![None; total];
 
@@ -55,7 +55,7 @@ fn probe_all(cfg: &Config, timeout: Duration) -> Vec<Option<Result>> {
                 .enumerate()
                 .map(|(idx, entry)| {
                     let cfg = Arc::clone(&cfg);
-                    scope.spawn(move || (idx, run_probe(entry, &cfg, timeout)))
+                    scope.spawn(move || (idx, run_probe(entry, &cfg, timeout, retries)))
                 })
                 .collect();
             for handle in handles {
@@ -86,7 +86,7 @@ fn probe_all(cfg: &Config, timeout: Duration) -> Vec<Option<Result>> {
                     *guard += 1;
                     *guard - 1
                 };
-                if tx.send((idx, run_probe(&entries[idx], &cfg, timeout))).is_err() {
+                if tx.send((idx, run_probe(&entries[idx], &cfg, timeout, retries))).is_err() {
                     break;
                 }
             });
@@ -132,10 +132,11 @@ mod tests {
             force_batch: false,
             workers: 100,
             timeout: Duration::from_millis(500),
+            retries: 0,
             entries,
         };
 
-        let results = probe_all(&cfg, cfg.timeout);
+        let results = probe_all(&cfg, cfg.timeout, cfg.retries);
         assert_eq!(results[0].as_ref().unwrap().status, "UNREACHABLE");
         assert_eq!(results[0].as_ref().unwrap().port, closed_port);
         assert_eq!(results[1].as_ref().unwrap().status, "REACHABLE");

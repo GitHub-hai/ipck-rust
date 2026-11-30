@@ -16,6 +16,7 @@ use super::{clamp_timeout, clamp_workers, config, run_probe, Config, Entry};
 pub fn run(cfg: &Config) -> io::Result<()> {
     let workers = clamp_workers(cfg.workers);
     let timeout = clamp_timeout(cfg.timeout);
+    let retries = cfg.retries;
     let mut writer = Writer::new("ipck_result_batch.log", None, Some("ipck_result_batch.json"))?;
     let stdout = io::stdout();
     let mut out = stdout.lock();
@@ -39,7 +40,7 @@ pub fn run(cfg: &Config) -> io::Result<()> {
                     rx.recv()
                 };
                 let Ok(entry) = entry else { break };
-                if result_tx.send(run_probe(entry, cfg, timeout)).is_err() {
+                if result_tx.send(run_probe(entry, cfg, timeout, retries)).is_err() {
                     break;
                 }
             });
@@ -98,6 +99,7 @@ mod tests {
             force_batch: true,
             workers: 0, // clamped to DEFAULT_WORKERS
             timeout: Duration::ZERO, // clamped to DEFAULT_TIMEOUT
+            retries: 0,
             entries: (0..5)
                 .map(|i| Entry {
                     ip: "127.0.0.1".into(),
@@ -106,7 +108,7 @@ mod tests {
                 .collect(),
         };
         let probe = |e: &Entry| {
-            run_probe(e, &cfg, clamp_timeout(cfg.timeout)).is_reachable()
+            run_probe(e, &cfg, clamp_timeout(cfg.timeout), cfg.retries).is_reachable()
         };
         let reachable: Vec<bool> = cfg.entries.iter().map(probe).collect();
         assert_eq!(reachable, [true, false, true, false, true]);

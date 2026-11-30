@@ -12,17 +12,15 @@ use std::io;
 use std::net::{IpAddr, SocketAddr, TcpStream, ToSocketAddrs};
 use std::time::{Duration, Instant};
 
-use super::Result;
+use super::ProbeError;
 
-pub fn probe_tcp(ip: &str, port: u16, timeout: Duration) -> Result {
-    match dial_tcp(ip, port, timeout) {
-        Ok(()) => Result::reachable(ip, port, "TCP"),
-        Err(err) => Result::unreachable(ip, port, "TCP", err.to_string()),
-    }
+/// Raw dial used by the retry-aware probe, keeping the failure kind.
+pub(crate) fn dial(ip: &str, port: u16, timeout: Duration) -> std::result::Result<(), ProbeError> {
+    dial_tcp(ip, port, timeout)
 }
 
-fn dial_tcp(ip: &str, port: u16, timeout: Duration) -> io::Result<()> {
-    let addrs = resolve(ip, port)?;
+fn dial_tcp(ip: &str, port: u16, timeout: Duration) -> std::result::Result<(), ProbeError> {
+    let addrs = resolve(ip, port).map_err(ProbeError::from)?;
     let deadline = Instant::now() + timeout;
     let mut last_err = None;
     for addr in addrs {
@@ -32,10 +30,10 @@ fn dial_tcp(ip: &str, port: u16, timeout: Duration) -> io::Result<()> {
         }
         match TcpStream::connect_timeout(&addr, remaining) {
             Ok(_stream) => return Ok(()), // dropped immediately: we only care about reachability
-            Err(err) => last_err = Some(err),
+            Err(err) => last_err = Some(ProbeError::from(err)),
         }
     }
-    Err(last_err.unwrap_or_else(|| io::Error::from(io::ErrorKind::TimedOut)))
+    Err(last_err.unwrap_or_else(|| ProbeError::from(io::Error::from(io::ErrorKind::TimedOut))))
 }
 
 /// Resolves `ip:port`. A bare IP literal resolves without any lookup (same as
@@ -59,6 +57,11 @@ pub fn resolve(ip: &str, port: u16) -> io::Result<Vec<SocketAddr>> {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::probe::{probe_with_retry, Result};
+
+    fn probe_tcp(ip: &str, port: u16, timeout: Duration) -> Result {
+        probe_with_retry(ip, port, "TCP", timeout, 0)
+    }
     use std::net::{TcpListener, UdpSocket};
 
     #[test]

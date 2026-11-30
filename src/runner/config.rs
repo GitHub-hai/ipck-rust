@@ -28,6 +28,8 @@ pub struct Config {
     pub force_batch: bool,
     pub workers: usize,
     pub timeout: Duration,
+    /// Extra attempts after a *timeout*; 0 = single attempt (default, no retry).
+    pub retries: usize,
     pub entries: Vec<Entry>,
 }
 

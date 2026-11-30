@@ -24,6 +24,8 @@ pub struct Args {
     pub workers: usize,
     pub save_csv: bool,
     pub timeout: Duration,
+    /// Extra attempts after a timeout; 0 disables retrying (default).
+    pub retries: usize,
     pub positional: Vec<String>,
 }
 
@@ -40,6 +42,7 @@ impl Args {
             workers: 100,
             save_csv: false,
             timeout: DEFAULT_TIMEOUT,
+            retries: 0,
             positional: Vec::new(),
         }
     }
@@ -54,6 +57,7 @@ impl Args {
             force_batch: self.batch,
             workers: self.workers,
             timeout: self.timeout,
+            retries: self.retries,
             entries: Vec::new(),
         }
     }
@@ -125,6 +129,12 @@ pub fn parse(exec_name: &str, argv: &[String]) -> Result<Args, ParseError> {
                     ParseError(format!(
                         "invalid value \"{raw}\" for flag -timeout: time: invalid duration \"{raw}\""
                     ))
+                })?;
+            }
+            "retries" => {
+                let raw = string_value(name, inline, argv, &mut i)?;
+                args.retries = parse_go_int(&raw).ok_or_else(|| {
+                    ParseError(format!("invalid value \"{raw}\" for flag -retries: parse error"))
                 })?;
             }
             "h" | "help" => {
@@ -296,6 +306,17 @@ mod tests {
         assert!(!a.probe_udp);
         assert_eq!(a.workers, 100);
         assert_eq!(a.timeout, Duration::from_secs(5));
+        assert_eq!(a.retries, 0);
+    }
+
+    #[test]
+    fn retries_flag_parses() {
+        let a = parse("ipck", &argv(&["-retries", "3"])).unwrap();
+        assert_eq!(a.retries, 3);
+        let a = parse("ipck", &argv(&["--retries=2"])).unwrap();
+        assert_eq!(a.retries, 2);
+        assert!(parse("ipck", &argv(&["-retries=abc"])).is_err());
+        assert!(parse("ipck", &argv(&["-retries"])).is_err());
     }
 
     #[test]

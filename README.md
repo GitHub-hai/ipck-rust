@@ -78,6 +78,23 @@ IPCK_VERSION=v1.0.0 IPCK_UPDATE_TIME=2025-01-01 cargo build --release
 | `-batch` | `false` | 强制批量模式（批量模式不支持 `-save-csv`） |
 | `-workers` | `100` | 批量模式 worker 数 |
 | `-timeout` | `5s` | 单次探测超时，Go duration 语法（`5s`、`1m30s`、`500ms`） |
+| `-retries` | `0` | **仅超时**失败后的额外重试次数，`0` = 不重试（与 Go 版一致）；退避 500ms→1s→2s…≤30s |
+
+### 🔁 关于偶发不通（`-retries`）
+
+单次探测只尝试一次，链路上偶发丢包/服务端瞬时过载会表现为"这次不通，再测就通"。
+开启 `-retries` 后，**只有超时（timed out / no valid response）会重试**：
+
+- `Connection refused`、`Network unreachable` 等确定性失败**不重试**（重试也不会好，白等）；
+- 成功的探测**不额外耗时**，所以 `-retries` 对大文件批量的影响取决于"超时行"的数量，
+  而不是行数本身；
+- 重试后成功，输出与普通成功完全一致；最终仍失败时，message 末尾标注
+  ` (after N retries)`，方便识别抖动目标。
+
+```bash
+ipck -probe-udp -retries 2 -timeout 3s 10.0.0.1 55554
+ipck -c targets.conf -retries 2 -workers 50
+```
 
 参数语法与 Go `flag` 一致：`-flag`、`--flag`、`-flag=value`、`-flag value`；
 布尔标志可写 `-probe-udp=1|0|t|f|true|false`。未知参数报错并以状态码 `2` 退出。
@@ -119,6 +136,9 @@ JSON 为缩进数组，`message` 字段为空时省略（`omitempty`）。
 
 逻辑保持等价，以下为实现层面的必要差异，均为有意为之：
 
+0. **新增 `-retries`（默认 `0`）**：Go 版没有此参数。默认值下不做任何重试，
+   输出与 Go 版逐字一致；只有显式指定非 0 值时才会在超时后重试。
+
 1. **并发模型**：Go 标准模式为每条目一个 goroutine；Rust 使用线程（`std::thread::scope`），
    超过 `MAX_STANDARD_THREADS`(3000) 条时自动降级为线程池并打印提示（此时多半已进入批量模式）。
 2. **TCP 拨号**：Go `net.DialTimeout` 会 Happy-Eyeballs 遍历所有解析地址；Rust 对每个地址
@@ -135,10 +155,13 @@ JSON 为缩进数组，`message` 字段为空时省略（`omitempty`）。
    避免把个人邮箱写进仓库和二进制。
 
 ## ✅ 已做验证
-- `cargo test`：33 个单元/集成风格测试（配置解析、协议、CSV/JSON 字节格式、参数解析、
+- `cargo test`：42 个单元/集成风格测试（配置解析、协议、CSV/JSON 字节格式、参数解析、
   duration 解析、探测与监听互操作、线程池分发）全部通过。
 - 真实二进制端到端：单次 TCP/UDP、标准/批量模式、`-save-csv`、自动切换批量、缺省/非法参数、
   3005 行文件自动批量、1500 行标准模式、与 Python 参考客户端互操作。
+- `-retries` 专项：模拟"先丢包后应答"的服务验证重试能救回；模拟"永不应答"验证
+  退避总耗时（≈1.8s）与 `(after N retries)` 文案；确认 `Connection refused`
+  在 `-retries 5` 下仍 1ms 内返回；标准/批量模式参数透传均生效。
 - 未能验证：与 Go 版 binutils 级别的逐字节输出对比（本机无 Go 工具链）。
 
 © 2025 WU GUOHAI (GitHub: @GitHub-hai)

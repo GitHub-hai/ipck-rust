@@ -219,7 +219,7 @@ mod tests {
     fn message_is_ok_for_reachable_and_raw_otherwise() {
         let ok = Result::reachable("10.0.0.1", 80, "TCP");
         assert_eq!(display_message(&ok), "OK");
-        let bad = Result::unreachable("10.0.0.1", 80, "TCP", "i/o timeout".into());
+        let bad = Result::unreachable("10.0.0.1", 80, "TCP", "i/o timeout");
         assert_eq!(display_message(&bad), "i/o timeout");
     }
 
@@ -227,7 +227,7 @@ mod tests {
     fn csv_rows_keep_go_format() {
         let ok = Result::reachable("10.0.0.1", 80, "TCP");
         assert_eq!(csv_row(&ok), "10.0.0.1,80,TCP,REACHABLE,OK\n");
-        let bad = Result::unreachable("2.2.2.2", 22, "UDP", "no valid response received".into());
+        let bad = Result::unreachable("2.2.2.2", 22, "UDP", "no valid response received");
         assert_eq!(
             csv_row(&bad),
             "2.2.2.2,22,UDP,UNREACHABLE,no valid response received\n"
@@ -270,7 +270,7 @@ mod tests {
                 .unwrap();
             w.write_to(
                 &mut console,
-                Result::unreachable("2.2.2.2", 23, "TCP", "refused".into()),
+                Result::unreachable("2.2.2.2", 23, "TCP", "refused"),
             )
             .unwrap();
             w.flush_csv().unwrap();

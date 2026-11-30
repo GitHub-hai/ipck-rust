@@ -48,6 +48,7 @@ Options:
 \t\t-batch           Force batch mode (auto-enabled for large files)
 \t\t-workers int     Number of workers for batch mode (default 100)
 \t\t-timeout duration Custom timeout duration (default \"5s\")
+\t\t-retries int     Extra attempts after a timeout, 0 = no retry (default 0)
 \t\t-v, -version     Show version information
 
 Config file format:

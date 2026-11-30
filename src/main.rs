@@ -54,14 +54,14 @@ fn main() {
         };
 
         if args.probe_udp {
-            let r = probe::probe_udp(ip, port, args.timeout);
+            let r = probe::probe_with_retry(ip, port, "UDP", args.timeout, args.retries);
             if r.is_reachable() {
                 println!("{ip}:{port} (UDP) is OK");
             } else {
                 println!("{ip}:{port} (UDP) is unreachable");
             }
         } else {
-            let r = probe::probe_tcp(ip, port, args.timeout);
+            let r = probe::probe_with_retry(ip, port, "TCP", args.timeout, args.retries);
             if r.is_reachable() {
                 println!("{ip}:{port} (TCP) is OK");
             } else {

@@ -17,7 +17,9 @@
 | `src/main.rs` | 入口：按 `-v` → `-listen-*` → 单次探测 → 配置文件模式的顺序分发 |
 | `src/cli.rs` | 命令行解析，**复刻 Go `flag` 语义**（`-x`/`--x`/`-x=v`/`-x v`、`ParseBool`、`ParseDuration`）；错误文案也要对齐 |
 | `src/version.rs` | 作者/版本元信息（编译期注入）+ usage 文本 |
-| `src/probe/{mod,tcp,udp,protocol}.rs` | `Result` 结构体、TCP 全连接探测、UDP 请求-响应探测、协议常量 |
+| `src/probe/mod.rs` | `Result` / `ProbeError` 结构体 |
+| `src/probe/{tcp,udp,protocol}.rs` | TCP 全连接探测、UDP 请求-响应探测、协议常量 |
+| `src/probe/retry.rs` | `-retries` 重试策略（只重试超时）与退避 |
 | `src/runner/{mod,config,standard,batch}.rs` | 配置解析、模式选择、标准模式（线程）与批量模式（worker 池） |
 | `src/output.rs` | 屏幕输出、带时间戳日志、CSV/JSON 落盘 |
 | `src/server/{mod,tcp,udp}.rs` | TCP 问候 / UDP 探测应答 + 回显 + DNS-like 应答 |
@@ -32,7 +34,7 @@
 改这些之前先想清楚，改了就要同步更新 README 的差异表：
 
 1. **CLI**：默认值 `-c ./ip.conf`、`-probe-tcp=true`、`-probe-udp=false`、
-   `-workers 100`、`-timeout 5s`；`-probe-udp` 优先于 `-probe-tcp`；
+   `-workers 100`、`-timeout 5s`、`-retries 0`；`-probe-udp` 优先于 `-probe-tcp`；
    未知参数退出码 `2`，`log.Fatal` 类错误退出码 `1`。
 2. **配置文件**：`#` 开头的行、空行跳过；必须**恰好两列**；端口必须能解析为 `u16`，
    否则整行忽略。行尾注释会让该行失效——这是 Go 版行为，不要"修复"。
@@ -68,12 +70,23 @@ cargo build --release --target x86_64-pc-windows-gnu   # 需要 x86_64-w64-mingw
 
 ### 验证标准（改完必须做）
 
-1. `cargo test` 全绿（当前 33 个测试）。
+1. `cargo test` 全绿（当前 42 个测试）。
 2. 涉及 CLI/输出的改动，用真实二进制跑一遍：`-v`、错误参数、单次 TCP/UDP、
    标准模式、`-save-csv`、`-batch`，并检查生成文件内容。
 3. 涉及协议的改动，用 `-listen-udp`/`-listen-tcp` 起服务再自探测，确认互通。
 4. **本机没有 Go 工具链**，因此无法与 Go 版做逐字节对比；不要把"与 Go 一致"
    写成"已验证"。需要在 README 里如实标注。
+
+## `-retries` 的设计约束（改动前必读）
+
+- 默认 `0` = 单次尝试，输出必须与"无重试版本"逐字一致；任何重试相关文案都不能
+  泄漏到默认路径里。
+- **只对超时重试**：`ProbeError::is_timeout()` 为真才重试；`Connection refused`、
+  `Network unreachable`、`no valid response`（非超时）一律不重试，避免大文件批量
+  在必然失败的目标上白白多等 `超时×重试次数`。
+- 退避见 `probe::retry::backoff`（500ms 起翻倍，封顶 30s），防止 `-retries` 很大时
+  单个死目标把整体拖死。
+- 最终失败时 message 追加 ` (after N retries)`；重试后成功的输出与普通成功完全一致。
 
 ## 已知的刻意偏差（别"改回去"）
 

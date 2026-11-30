@@ -47,15 +47,20 @@ pub fn run(mut cfg: Config) {
             );
         }
         eprintln!(
-            "Using batch mode (workers={}, timeout={}s)",
+            "Using batch mode (workers={}, timeout={}s, retries={})",
             cfg.workers,
-            cfg.timeout.as_secs_f64()
+            cfg.timeout.as_secs_f64(),
+            cfg.retries
         );
         if let Err(err) = batch::run(&cfg) {
             fatal(&err.to_string());
         }
     } else {
-        eprintln!("Using standard mode (timeout={}s)", cfg.timeout.as_secs_f64());
+        eprintln!(
+            "Using standard mode (timeout={}s, retries={})",
+            cfg.timeout.as_secs_f64(),
+            cfg.retries
+        );
         if let Err(err) = standard::run(&cfg) {
             fatal(&err.to_string());
         }
@@ -63,12 +68,13 @@ pub fn run(mut cfg: Config) {
 }
 
 /// Probes a single entry with the protocol selected by the config.
-/// `timeout` is passed separately so callers can apply the default clamping.
-pub fn run_probe(e: &Entry, cfg: &Config, timeout: Duration) -> Result {
+/// `timeout`/`retries` are passed separately so callers can apply the default
+/// clamping. With `retries == 0` this is exactly the old single attempt.
+pub fn run_probe(e: &Entry, cfg: &Config, timeout: Duration, retries: usize) -> Result {
     if cfg.probe_udp {
-        probe::probe_udp(&e.ip, e.port, timeout)
+        probe::probe_with_retry(&e.ip, e.port, "UDP", timeout, retries)
     } else if cfg.probe_tcp {
-        probe::probe_tcp(&e.ip, e.port, timeout)
+        probe::probe_with_retry(&e.ip, e.port, "TCP", timeout, retries)
     } else {
         Result {
             ip: e.ip.clone(),
