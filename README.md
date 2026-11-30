@@ -131,6 +131,8 @@ JSON 为缩进数组，`message` 字段为空时省略（`omitempty`）。
 5. **负超时**：`-timeout=-1s` 在 Go 中会导致所有探测失败；Rust 中负号被忽略（宽松处理）。
 6. **监听端**：Rust `std::net` 无 `SetReadBuffer`，未设置 1 MiB 接收缓冲（内核默认值）。
 7. **日志时间戳**：`YYYY-MM-DD HH:MM:SS` 本地时间，时区偏移通过系统 `date +%z` 获取一次并缓存。
+8. **`-v` 联系方式**：Go 版输出版权邮箱；Rust 版改为 `GitHub: https://github.com/GitHub-hai/ipck-rust`，
+   避免把个人邮箱写进仓库和二进制。
 
 ## ✅ 已做验证
 - `cargo test`：33 个单元/集成风格测试（配置解析、协议、CSV/JSON 字节格式、参数解析、

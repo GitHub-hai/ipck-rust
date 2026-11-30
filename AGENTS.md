@@ -80,7 +80,8 @@ cargo build --release --target x86_64-pc-windows-gnu   # 需要 x86_64-w64-mingw
 这些是有意为之，已在 README 差异表中说明：
 标准模式用 OS 线程而非 goroutine（超 `MAX_STANDARD_THREADS=3000` 降级为线程池）；
 TCP 失败信息用 Rust `io::Error` 文本；TCP 多地址用剩余超时逐个重试；
-`-timeout` 负号被忽略；监听端未设 UDP 接收缓冲；日志时间戳靠系统 `date +%z` 取时区。
+`-timeout` 负号被忽略；监听端未设 UDP 接收缓冲；日志时间戳靠系统 `date +%z` 取时区；
+`-v` 输出用 GitHub 链接替代原 Go 版的邮箱（不在仓库/二进制中写个人邮箱）。
 
 ## 约定
 

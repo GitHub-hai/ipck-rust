@@ -4,13 +4,16 @@
 //! Version / author metadata, build info and the help text.
 
 pub const AUTHOR: &str = "WU GUOHAI";
-pub const EMAIL: &str = "https://github.com/GitHub-hai/ipck-rust";
+/// Public contact channel. The original Go version printed an email here;
+/// the Rust rewrite points at the project page instead so no personal
+/// mailbox is baked into the repository or the binary.
+pub const GITHUB: &str = "https://github.com/GitHub-hai/ipck-rust";
 pub const VERSION: &str = env!("IPCK_VERSION");
 pub const UPDATE_TIME: &str = env!("IPCK_UPDATE_TIME");
 
 pub fn show_version() {
     println!(
-        "\nIP Checker {VERSION}\nAuthor: {AUTHOR}\nEmail: {EMAIL}\nUpdate: {UPDATE_TIME}"
+        "\nIP Checker {VERSION}\nAuthor: {AUTHOR}\nGitHub: {GITHUB}\nUpdate: {UPDATE_TIME}"
     );
 }
 
@@ -85,6 +88,7 @@ mod tests {
     #[test]
     fn metadata_is_populated() {
         assert_eq!(AUTHOR, "WU GUOHAI");
+        assert_eq!(GITHUB, "https://github.com/GitHub-hai/ipck-rust");
         assert!(!VERSION.is_empty());
         assert!(!UPDATE_TIME.is_empty());
     }
