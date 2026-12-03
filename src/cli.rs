@@ -11,6 +11,8 @@ use std::time::Duration;
 use crate::runner::Config;
 
 pub const DEFAULT_TIMEOUT: Duration = Duration::from_secs(5);
+/// Default wait between attempts in `-loop` mode (matches the shell one-liner).
+pub const DEFAULT_INTERVAL: Duration = Duration::from_secs(5);
 
 #[derive(Debug, PartialEq, Eq)]
 pub struct Args {
@@ -26,6 +28,12 @@ pub struct Args {
     pub timeout: Duration,
     /// Extra attempts after a timeout; 0 disables retrying (default).
     pub retries: usize,
+    /// `-loop`: probe `IP PORT` repeatedly instead of once.
+    pub loop_mode: bool,
+    /// Wait between `-loop` attempts.
+    pub interval: Duration,
+    /// `-loop` attempt cap; 0 = run until Ctrl-C (default).
+    pub count: usize,
     pub positional: Vec<String>,
 }
 
@@ -43,6 +51,9 @@ impl Args {
             save_csv: false,
             timeout: DEFAULT_TIMEOUT,
             retries: 0,
+            loop_mode: false,
+            interval: DEFAULT_INTERVAL,
+            count: 0,
             positional: Vec::new(),
         }
     }
@@ -97,7 +108,7 @@ pub fn parse(exec_name: &str, argv: &[String]) -> Result<Args, ParseError> {
 
         let bool_flag = matches!(
             name,
-            "v" | "version" | "probe-tcp" | "probe-udp" | "batch" | "save-csv"
+            "v" | "version" | "probe-tcp" | "probe-udp" | "batch" | "save-csv" | "loop"
         );
         let bool_value = match (bool_flag, inline.as_deref()) {
             (true, Some(v)) => Some(parse_bool(v).map_err(|_| {
@@ -135,6 +146,21 @@ pub fn parse(exec_name: &str, argv: &[String]) -> Result<Args, ParseError> {
                 let raw = string_value(name, inline, argv, &mut i)?;
                 args.retries = parse_go_int(&raw).ok_or_else(|| {
                     ParseError(format!("invalid value \"{raw}\" for flag -retries: parse error"))
+                })?;
+            }
+            "loop" => args.loop_mode = bool_value.unwrap_or(true),
+            "interval" => {
+                let raw = string_value(name, inline, argv, &mut i)?;
+                args.interval = parse_go_duration(&raw).ok_or_else(|| {
+                    ParseError(format!(
+                        "invalid value \"{raw}\" for flag -interval: time: invalid duration \"{raw}\""
+                    ))
+                })?;
+            }
+            "count" => {
+                let raw = string_value(name, inline, argv, &mut i)?;
+                args.count = parse_go_int(&raw).ok_or_else(|| {
+                    ParseError(format!("invalid value \"{raw}\" for flag -count: parse error"))
                 })?;
             }
             "h" | "help" => {
@@ -307,6 +333,23 @@ mod tests {
         assert_eq!(a.workers, 100);
         assert_eq!(a.timeout, Duration::from_secs(5));
         assert_eq!(a.retries, 0);
+        assert!(!a.loop_mode);
+        assert_eq!(a.interval, Duration::from_secs(5));
+        assert_eq!(a.count, 0);
+    }
+
+    #[test]
+    fn loop_flags_parse() {
+        let a = parse("ipck", &argv(&["-loop", "-interval", "10s", "-count", "3"])).unwrap();
+        assert!(a.loop_mode);
+        assert_eq!(a.interval, Duration::from_secs(10));
+        assert_eq!(a.count, 3);
+
+        let a = parse("ipck", &argv(&["-loop=false"])).unwrap();
+        assert!(!a.loop_mode);
+
+        assert!(parse("ipck", &argv(&["-interval=abc"])).is_err());
+        assert!(parse("ipck", &argv(&["-count=-1"])).is_err());
     }
 
     #[test]

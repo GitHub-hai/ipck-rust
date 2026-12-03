@@ -61,6 +61,30 @@ IPCK_VERSION=v1.0.0 IPCK_UPDATE_TIME=2025-01-01 cargo build --release
 | `-probe-tcp <IP> <PORT>` | 显式TCP探测           | `ipck -probe-tcp 8.8.8.8 53` |
 | `-probe-udp <IP> <PORT>` | UDP端口探测           | `ipck -probe-udp 8.8.8.8 53` |
 
+### 🔁 循环监控（`-loop`）
+替代这样的 shell 循环拨测（默认间隔同为 5 秒）：
+
+```bash
+while true; do timeout 3 bash -c 'echo > /dev/tcp/192.0.2.10/22' \
+  && echo "$(date '+%F %T') 192.0.2.10:22 OK" \
+  || echo "$(date '+%F %T') 192.0.2.10:22 FAIL"; sleep 5; done
+```
+
+| 命令 | 说明 | 示例 |
+|------|------|------|
+| `-loop <IP> <PORT>` | 每 5 秒探测一次，Ctrl-C 停止 | `ipck -loop 192.0.2.10 22` |
+| `-interval <dur>` | 间隔（Go duration，默认 `5s`） | `ipck -loop -interval 10s 192.0.2.10 22` |
+| `-count <N>` | 探测 N 次后退出（`0` = 一直跑） | `ipck -loop -count 3 192.0.2.10 22` |
+| `-timeout` / `-retries` | 与其它模式一致 | `ipck -loop -timeout 3s -retries 1 10.0.0.1 22` |
+| `-probe-udp` | 循环 UDP 探测 | `ipck -loop -probe-udp 10.0.0.1 55554` |
+
+每行输出沿用项目日志格式（带时间戳），终端里可直接 `tee` 落盘：
+
+```
+2025-12-03 11:40:39 192.0.2.10:22 [TCP] - REACHABLE (OK)
+2025-12-03 11:40:44 192.0.2.10:22 [TCP] - UNREACHABLE (Connection refused (os error 111))
+```
+
 ### 📁 批量测试
 | 命令                     | 说明                     | 示例                          |
 |--------------------------|--------------------------|-------------------------------|
@@ -78,6 +102,9 @@ IPCK_VERSION=v1.0.0 IPCK_UPDATE_TIME=2025-01-01 cargo build --release
 | `-batch` | `false` | 强制批量模式（批量模式不支持 `-save-csv`） |
 | `-workers` | `100` | 批量模式 worker 数 |
 | `-timeout` | `5s` | 单次探测超时，Go duration 语法（`5s`、`1m30s`、`500ms`） |
+| `-loop` | `false` | 对 `<IP> <PORT>` 循环探测 |
+| `-interval` | `5s` | `-loop` 模式下两次探测的间隔 |
+| `-count` | `0` | `-loop` 探测次数上限，`0` = 直到 Ctrl-C |
 | `-retries` | `0` | **仅超时**失败后的额外重试次数，`0` = 不重试（与 Go 版一致）；退避 500ms→1s→2s…≤30s |
 
 ### 🔁 关于偶发不通（`-retries`）
@@ -136,7 +163,7 @@ JSON 为缩进数组，`message` 字段为空时省略（`omitempty`）。
 
 逻辑保持等价，以下为实现层面的必要差异，均为有意为之：
 
-0. **新增 `-retries`（默认 `0`）**：Go 版没有此参数。默认值下不做任何重试，
+0. **新增 `-retries` / `-loop` / `-interval` / `-count`（默认关闭）**：Go 版没有这些参数。默认值下不做任何重试，
    输出与 Go 版逐字一致；只有显式指定非 0 值时才会在超时后重试。
 
 1. **并发模型**：Go 标准模式为每条目一个 goroutine；Rust 使用线程（`std::thread::scope`），
@@ -155,7 +182,7 @@ JSON 为缩进数组，`message` 字段为空时省略（`omitempty`）。
    避免把个人邮箱写进仓库和二进制。
 
 ## ✅ 已做验证
-- `cargo test`：42 个单元/集成风格测试（配置解析、协议、CSV/JSON 字节格式、参数解析、
+- `cargo test`：47 个单元/集成风格测试（配置解析、协议、CSV/JSON 字节格式、参数解析、
   duration 解析、探测与监听互操作、线程池分发）全部通过。
 - 真实二进制端到端：单次 TCP/UDP、标准/批量模式、`-save-csv`、自动切换批量、缺省/非法参数、
   3005 行文件自动批量、1500 行标准模式、与 Python 参考客户端互操作。

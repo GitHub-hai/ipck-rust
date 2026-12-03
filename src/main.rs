@@ -7,6 +7,7 @@ mod probe;
 mod runner;
 mod server;
 mod version;
+mod watch;
 
 use std::path::Path;
 use std::process::exit;
@@ -52,6 +53,28 @@ fn main() {
                 exit(1);
             }
         };
+
+        // `-loop IP PORT`: continuous watch, one line per attempt.
+        if args.loop_mode {
+            let (protocol, timeout) = if args.probe_udp {
+                ("UDP", args.timeout)
+            } else {
+                ("TCP", args.timeout)
+            };
+            if let Err(err) = watch::run(
+                ip,
+                port,
+                protocol,
+                timeout,
+                args.retries,
+                args.interval,
+                args.count,
+            ) {
+                eprintln!("Loop failed: {err}");
+                exit(1);
+            }
+            return;
+        }
 
         if args.probe_udp {
             let r = probe::probe_with_retry(ip, port, "UDP", args.timeout, args.retries);

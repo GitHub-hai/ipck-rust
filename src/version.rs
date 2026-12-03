@@ -49,6 +49,9 @@ Options:
 \t\t-workers int     Number of workers for batch mode (default 100)
 \t\t-timeout duration Custom timeout duration (default \"5s\")
 \t\t-retries int     Extra attempts after a timeout, 0 = no retry (default 0)
+\t\t-loop            Probe IP PORT repeatedly, one line per attempt (Ctrl-C to stop)
+\t\t-interval duration  Wait between -loop attempts (default \"5s\")
+\t\t-count int       Stop -loop after N attempts, 0 = forever (default 0)
 \t\t-v, -version     Show version information
 
 Config file format:
@@ -73,6 +76,11 @@ Examples:
   {e} -c targets.txt -probe-tcp -batch
   # UDP test in batch mode
   {e} -c targets.txt -probe-udp -batch
+
+  # Continuous watch, every 5s until Ctrl-C (replaces a while/sleep shell loop)
+  {e} -loop 192.0.2.10 22
+  {e} -loop -interval 10s -timeout 3s 192.0.2.10 22
+  {e} -loop -probe-udp -count 5 192.0.2.10 55554
 "
     );
 }
