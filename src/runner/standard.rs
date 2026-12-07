@@ -7,17 +7,23 @@
 //! Probes run concurrently, then results are printed in config-file order.
 
 use std::io::{self, Write};
-use std::sync::{mpsc, Arc, Mutex};
+use std::sync::atomic::{AtomicUsize, Ordering};
+use std::sync::mpsc;
 use std::thread;
 use std::time::Duration;
 
 use crate::output::Writer;
 use crate::probe::Result;
 
-use super::{clamp_timeout, run_probe, Config, MAX_STANDARD_THREADS};
+use super::{clamp_timeout, clamp_workers, run_probe, Config, MAX_STANDARD_THREADS};
 
 pub fn run(cfg: &Config) -> io::Result<()> {
-    let mut writer = Writer::new("ipck_result.log", csv_path(cfg.save_csv).as_deref(), None)?;
+    let mut writer = Writer::with_capacity(
+        "ipck_result.log",
+        csv_path(cfg.save_csv).as_deref(),
+        None,
+        cfg.entries.len(),
+    )?;
     let results = probe_all(cfg, clamp_timeout(cfg.timeout), cfg.retries);
 
     let stdout = io::stdout();
@@ -41,61 +47,42 @@ fn csv_path(save_csv: bool) -> Option<&'static str> {
     save_csv.then_some("ipck_result.csv")
 }
 
-/// Probes every entry, returning results in input order.
+/// Probes every entry using a bounded worker pool (reusing `-workers`, capped
+/// at `MAX_STANDARD_THREADS`) to avoid FD/SYN exhaustion while preserving
+/// config-file output order.
 fn probe_all(cfg: &Config, timeout: Duration, retries: usize) -> Vec<Option<Result>> {
     let total = cfg.entries.len();
     let mut results = vec![None; total];
-
-    if total <= MAX_STANDARD_THREADS {
-        let cfg = Arc::new(cfg.clone());
-        thread::scope(|scope| {
-            let handles: Vec<_> = cfg
-                .entries
-                .iter()
-                .enumerate()
-                .map(|(idx, entry)| {
-                    let cfg = Arc::clone(&cfg);
-                    scope.spawn(move || (idx, run_probe(entry, &cfg, timeout, retries)))
-                })
-                .collect();
-            for handle in handles {
-                let (idx, r) = handle.join().expect("probe thread panicked");
-                results[idx] = Some(r);
-            }
-        });
+    if total == 0 {
         return results;
     }
 
-    eprintln!(
-        "warning: {total} entries exceed the {MAX_STANDARD_THREADS} thread limit, \
-         falling back to a {MAX_STANDARD_THREADS}-thread pool"
-    );
-    let next = Arc::new(Mutex::new(0usize));
+    let workers = clamp_workers(cfg.workers)
+        .min(MAX_STANDARD_THREADS)
+        .min(total);
+    let next = AtomicUsize::new(0);
     let (tx, rx) = mpsc::channel();
     let entries = &cfg.entries;
-    let cfg = Arc::new(cfg.clone());
+
     thread::scope(|scope| {
-        for _ in 0..MAX_STANDARD_THREADS {
-            let (next, tx, cfg) = (Arc::clone(&next), tx.clone(), Arc::clone(&cfg));
+        for _ in 0..workers {
+            let tx = tx.clone();
+            let next = &next;
             scope.spawn(move || loop {
-                let idx = {
-                    let mut guard = next.lock().unwrap_or_else(|e| e.into_inner());
-                    if *guard >= entries.len() {
-                        break;
-                    }
-                    *guard += 1;
-                    *guard - 1
+                let idx = next.fetch_add(1, Ordering::Relaxed);
+                let Some(entry) = entries.get(idx) else {
+                    break;
                 };
-                if tx.send((idx, run_probe(&entries[idx], &cfg, timeout, retries))).is_err() {
+                if tx.send((idx, run_probe(entry, cfg, timeout, retries))).is_err() {
                     break;
                 }
             });
         }
         drop(tx);
+        for (idx, r) in rx {
+            results[idx] = Some(r);
+        }
     });
-    for (idx, r) in rx {
-        results[idx] = Some(r);
-    }
     results
 }
 
@@ -145,24 +132,21 @@ mod tests {
 
     #[test]
     fn each_entry_is_handed_to_the_probe_exactly_once() {
-        // The >MAX_STANDARD_THREADS pooled path shares its index hand-out loop
-        // with the scoped path; probe it directly to avoid opening thousands
-        // of sockets. Ordering is covered by `results_keep_config_order`.
-        let next = Arc::new(Mutex::new(0usize));
+        let next = AtomicUsize::new(0);
         let total = MAX_STANDARD_THREADS * 2 + 3;
+        let workers = 32;
         let taken = std::thread::scope(|scope| {
-            let handles: Vec<_> = (0..MAX_STANDARD_THREADS)
+            let handles: Vec<_> = (0..workers)
                 .map(|_| {
-                    let next = Arc::clone(&next);
+                    let next = &next;
                     scope.spawn(move || {
                         let mut mine = Vec::new();
                         loop {
-                            let mut guard = next.lock().unwrap();
-                            if *guard >= total {
+                            let idx = next.fetch_add(1, Ordering::Relaxed);
+                            if idx >= total {
                                 break;
                             }
-                            mine.push(*guard);
-                            *guard += 1;
+                            mine.push(idx);
                         }
                         mine
                     })

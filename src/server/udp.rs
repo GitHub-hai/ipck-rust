@@ -10,7 +10,6 @@
 
 use std::io;
 use std::net::{SocketAddr, UdpSocket};
-use std::thread;
 
 use crate::probe::protocol::{
     DNS_HEADER1, DNS_HEADER2, DNS_RESPONSE_FLAG1, DNS_RESPONSE_FLAG2, PROBE_MESSAGE,
@@ -33,28 +32,29 @@ pub fn start(addr: &str) -> io::Result<()> {
                 continue;
             }
         };
-        let packet = buf[..n].to_vec();
-        let socket = socket.try_clone()?;
-        thread::spawn(move || handle(&socket, client, &packet));
+        // Handle inline: UDP replies are single-packet, non-blocking send_to
+        // calls, avoiding per-packet socket clone and thread-spawn overhead.
+        handle(&socket, client, &buf[..n]);
     }
 }
 
 fn handle(socket: &UdpSocket, client: SocketAddr, data: &[u8]) {
     eprintln!("[UDP] Received {} bytes from {client}", data.len());
 
-    let reply = match classify(data) {
-        Kind::Probe => RESPONSE_MESSAGE.as_bytes().to_vec(),
+    let kind = classify(data);
+    let send_res = match kind {
+        Kind::Probe => socket.send_to(RESPONSE_MESSAGE.as_bytes(), client),
         Kind::DnsLike => {
             let mut response = data.to_vec();
             response[2] = DNS_RESPONSE_FLAG1;
             response[3] = DNS_RESPONSE_FLAG2;
-            response
+            socket.send_to(&response, client)
         }
-        Kind::Other => data.to_vec(),
+        Kind::Other => socket.send_to(data, client),
     };
 
-    if let Err(err) = socket.send_to(&reply, client) {
-        if matches!(classify(data), Kind::Other) {
+    if let Err(err) = send_res {
+        if matches!(kind, Kind::Other) {
             eprintln!("[UDP] Echo failed: {err}");
         } else {
             eprintln!("[UDP] Failed to send response: {err}");
@@ -80,7 +80,7 @@ fn classify(packet: &[u8]) -> Kind {
 }
 
 fn is_dns_like(packet: &[u8]) -> bool {
-    packet.len() >= 2 && packet[0] == DNS_HEADER1 && packet[1] == DNS_HEADER2
+    packet.len() >= 4 && packet[0] == DNS_HEADER1 && packet[1] == DNS_HEADER2
 }
 
 #[cfg(test)]
@@ -92,6 +92,10 @@ mod tests {
         assert_eq!(classify(PROBE_MESSAGE.as_bytes()), Kind::Probe);
         assert_eq!(classify(b"IPCK_PROBE_V2 extra"), Kind::Probe);
         assert_eq!(classify(&[0x12, 0x34, 0x01, 0x00]), Kind::DnsLike);
+        // Short 2-3 byte packets with 0x12 0x34 prefix must NOT panic when
+        // writing flags at [2..4]; they fall back to plain echo.
+        assert_eq!(classify(&[0x12, 0x34]), Kind::Other);
+        assert_eq!(classify(&[0x12, 0x34, 0x01]), Kind::Other);
         assert_eq!(classify(&[0x12]), Kind::Other);
         assert_eq!(classify(b"hello"), Kind::Other);
         assert_eq!(classify(b""), Kind::Other);

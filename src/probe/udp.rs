@@ -9,15 +9,16 @@
 //! reply sent by `-listen-udp`.
 
 use std::io;
-use std::net::UdpSocket;
-use std::time::Duration;
+use std::net::{SocketAddr, UdpSocket};
+use std::time::{Duration, Instant};
 
 use super::protocol::{PROBE_MESSAGE, RESPONSE_MESSAGE};
 use super::ProbeError;
 
-/// Sends the probe and waits for the reply. `write_timeout` only needs to be
-/// set when the retry path passes a shorter remaining budget; for the default
-/// `None` the write is unbounded, exactly like the Go version.
+/// Sends the probe and waits for the reply, trying all resolved addresses
+/// within the shared timeout budget (matching `tcp::dial`). Each attempt uses
+/// a fresh ephemeral socket so late replies from other probes can never
+/// cross-contaminate results.
 pub(crate) fn exchange(
     ip: &str,
     port: u16,
@@ -25,14 +26,34 @@ pub(crate) fn exchange(
     bound_write: bool,
 ) -> std::result::Result<(), ProbeError> {
     let addrs = super::tcp::resolve(ip, port).map_err(ProbeError::from)?;
+    let deadline = Instant::now() + timeout;
+    let mut last_err = None;
+    for addr in addrs {
+        let remaining = deadline.saturating_duration_since(Instant::now());
+        if remaining == Duration::ZERO {
+            break;
+        }
+        match exchange_addr(addr, remaining, bound_write) {
+            Ok(()) => return Ok(()),
+            Err(err) => last_err = Some(err),
+        }
+    }
+    Err(last_err.unwrap_or_else(|| ProbeError::from(io::Error::from(io::ErrorKind::TimedOut))))
+}
+
+fn exchange_addr(
+    addr: SocketAddr,
+    timeout: Duration,
+    bound_write: bool,
+) -> std::result::Result<(), ProbeError> {
     // `connect(2)` on a UDP socket only records the peer (and can surface
     // routing errors); it sends nothing and does not consume the timeout.
-    let socket = UdpSocket::bind(if addrs[0].is_ipv4() {
+    let socket = UdpSocket::bind(if addr.is_ipv4() {
         "0.0.0.0:0"
     } else {
         "[::]:0"
     })?;
-    socket.connect(addrs[0]).map_err(ProbeError::from)?;
+    socket.connect(addr).map_err(ProbeError::from)?;
 
     if bound_write {
         socket.set_write_timeout(Some(timeout))?;

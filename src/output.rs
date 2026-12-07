@@ -18,23 +18,37 @@ use std::time::{SystemTime, UNIX_EPOCH};
 use crate::probe::Result;
 
 const CSV_HEADER: &str = "IP,PORT,PROTOCOL,STATUS,MESSAGE\n";
+const IO_BUF_CAPACITY: usize = 64 * 1024;
 
 pub struct Writer {
     log: BufWriter<File>,
     csv: Option<BufWriter<File>>,
-    json: Option<File>,
+    json: Option<BufWriter<File>>,
     results: Vec<Result>,
 }
 
 impl Writer {
     /// `csv_path` / `json_path` are `None` when that format is not requested.
+    #[cfg_attr(not(test), allow(dead_code))]
     pub fn new(log_path: &str, csv_path: Option<&str>, json_path: Option<&str>) -> io::Result<Self> {
+        Self::with_capacity(log_path, csv_path, json_path, 0)
+    }
+
+    /// Same as [`Self::new`], pre-allocating `results` when CSV or JSON output
+    /// is enabled so large batches avoid repeated vector reallocations.
+    pub fn with_capacity(
+        log_path: &str,
+        csv_path: Option<&str>,
+        json_path: Option<&str>,
+        expected_results: usize,
+    ) -> io::Result<Self> {
         let log = File::create(log_path)
             .map_err(|e| io::Error::new(e.kind(), format!("create log file: {e}")))?;
 
         let csv = match csv_path {
             Some(path) => {
-                let mut buf = BufWriter::new(
+                let mut buf = BufWriter::with_capacity(
+                    IO_BUF_CAPACITY,
                     File::create(path)
                         .map_err(|e| io::Error::new(e.kind(), format!("create CSV file: {e}")))?,
                 );
@@ -46,26 +60,35 @@ impl Writer {
         };
 
         let json = match json_path {
-            Some(path) => Some(
+            Some(path) => Some(BufWriter::with_capacity(
+                IO_BUF_CAPACITY,
                 File::create(path)
                     .map_err(|e| io::Error::new(e.kind(), format!("create JSON file: {e}")))?,
-            ),
+            )),
             None => None,
         };
 
+        let cap = if csv.is_some() || json.is_some() {
+            expected_results
+        } else {
+            0
+        };
+
         Ok(Self {
-            log: BufWriter::new(log),
+            log: BufWriter::with_capacity(IO_BUF_CAPACITY, log),
             csv,
             json,
-            results: Vec::new(),
+            results: Vec::with_capacity(cap),
         })
     }
 
-    /// Sends one result to `console`, the log file and the buffered result list.
+    /// Sends one result to `console`, the log file and (when CSV/JSON is
+    /// enabled) the buffered result list.
     pub fn write_to(&mut self, console: &mut impl Write, r: Result) -> io::Result<()> {
         let msg = display_message(&r);
         writeln!(console, "{}:{},[{}],msg:('{}')", r.ip, r.port, r.protocol, msg)?;
-        let line = format!(
+        writeln!(
+            self.log,
             "{} {}:{} [{}] - {} ({})",
             log_timestamp(),
             r.ip,
@@ -73,10 +96,10 @@ impl Writer {
             r.protocol,
             r.status,
             msg
-        );
-        self.log.write_all(line.as_bytes())?;
-        self.log.write_all(b"\n")?;
-        self.results.push(r);
+        )?;
+        if self.csv.is_some() || self.json.is_some() {
+            self.results.push(r);
+        }
         Ok(())
     }
 
@@ -86,7 +109,15 @@ impl Writer {
             return Ok(());
         };
         for r in &self.results {
-            csv.write_all(csv_row(r).as_bytes())?;
+            writeln!(
+                csv,
+                "{},{},{},{},{}",
+                r.ip,
+                r.port,
+                r.protocol,
+                r.status,
+                display_message(r)
+            )?;
         }
         csv.flush()
     }
@@ -115,6 +146,9 @@ impl Drop for Writer {
         if let Some(csv) = self.csv.as_mut() {
             let _ = csv.flush();
         }
+        if let Some(json) = self.json.as_mut() {
+            let _ = json.flush();
+        }
     }
 }
 
@@ -128,6 +162,7 @@ pub fn display_message(r: &Result) -> &str {
 }
 
 /// One CSV data row. Intentionally unescaped, matching the Go implementation.
+#[cfg_attr(not(test), allow(dead_code))]
 pub fn csv_row(r: &Result) -> String {
     format!(
         "{},{},{},{},{}\n",
@@ -140,12 +175,25 @@ pub fn csv_row(r: &Result) -> String {
 }
 
 /// `YYYY-MM-DD HH:MM:SS` for the current local time (Go's `log.LstdFlags`).
+/// Cached per-second in thread-local storage so high-throughput batches do not
+/// recompute civil date math thousands of times within the same second.
 pub fn log_timestamp() -> String {
+    use std::cell::RefCell;
+    thread_local! {
+        static CACHED: RefCell<(i64, String)> = const { RefCell::new((i64::MIN, String::new())) };
+    }
     let now = SystemTime::now()
         .duration_since(UNIX_EPOCH)
         .map(|d| d.as_secs() as i64)
         .unwrap_or_default();
-    format_timestamp(now)
+    CACHED.with(|cell| {
+        let mut cache = cell.borrow_mut();
+        if cache.0 != now {
+            cache.0 = now;
+            cache.1 = format_timestamp(now);
+        }
+        cache.1.clone()
+    })
 }
 
 /// Formats a Unix timestamp as `YYYY-MM-DD HH:MM:SS` using the local UTC offset.
@@ -307,6 +355,23 @@ mod tests {
             w.flush_json().unwrap();
         }
         assert_eq!(std::fs::read_to_string(&json).unwrap(), "null\n");
+        std::fs::remove_dir_all(&dir).unwrap();
+    }
+
+    #[test]
+    fn log_only_writer_skips_buffering_results_in_memory() {
+        let dir = std::env::temp_dir().join(format!("ipck_writer_logonly_{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let log = dir.join("only.log");
+        {
+            let mut w = Writer::with_capacity(log.to_str().unwrap(), None, None, 100).unwrap();
+            let mut console = Vec::new();
+            w.write_to(&mut console, Result::reachable("1.1.1.1", 80, "TCP"))
+                .unwrap();
+            assert!(w.results.is_empty());
+        }
+        let log_text = std::fs::read_to_string(&log).unwrap();
+        assert!(log_text.contains("1.1.1.1:80 [TCP] - REACHABLE (OK)"));
         std::fs::remove_dir_all(&dir).unwrap();
     }
 }

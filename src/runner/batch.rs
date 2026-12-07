@@ -5,41 +5,43 @@
 //! as they complete and finally saved as JSON (`ipck_result_batch.json`).
 
 use std::io::{self, Write};
-use std::sync::{mpsc, Mutex};
+use std::sync::atomic::{AtomicUsize, Ordering};
+use std::sync::mpsc;
 
 use crate::output::Writer;
 
-use super::{clamp_timeout, clamp_workers, config, run_probe, Config, Entry};
+use super::{clamp_timeout, clamp_workers, config, run_probe, Config};
 
 /// Probes `cfg.entries` with `cfg.workers` threads (clamped defaults applied),
 /// streaming every result to stdout and the batch log as it completes.
 pub fn run(cfg: &Config) -> io::Result<()> {
-    let workers = clamp_workers(cfg.workers);
+    let total = cfg.entries.len();
+    let workers = clamp_workers(cfg.workers).min(total.max(1));
     let timeout = clamp_timeout(cfg.timeout);
     let retries = cfg.retries;
-    let mut writer = Writer::new("ipck_result_batch.log", None, Some("ipck_result_batch.json"))?;
+    let mut writer = Writer::with_capacity(
+        "ipck_result_batch.log",
+        None,
+        Some("ipck_result_batch.json"),
+        total,
+    )?;
     let stdout = io::stdout();
     let mut out = stdout.lock();
-    // The task queue is bounded, so producers block instead of buffering the
-    // whole file twice; the result queue bounds uncollected results.
-    let (task_tx, task_rx) = mpsc::sync_channel::<&Entry>(config::DEFAULT_BATCH_SIZE);
-    // `Receiver` is not `Sync`, so it lives behind a mutex; the lock is only
-    // held for the (non-blocking-when-full) hand-off of one task.
-    let task_rx = Mutex::new(task_rx);
+    // Lock-free atomic index hands each entry out exactly once, so the main
+    // thread only consumes `result_rx` and can never deadlock with bounded
+    // task/result channels even on huge (>20k) files.
+    let next = AtomicUsize::new(0);
     let (result_tx, result_rx) = mpsc::sync_channel(config::DEFAULT_BATCH_SIZE);
 
     std::thread::scope(|scope| -> io::Result<()> {
         for _ in 0..workers {
             let result_tx = result_tx.clone();
-            let task_rx = &task_rx;
+            let next = &next;
             scope.spawn(move || loop {
-                let entry = {
-                    // Hold the receiver lock only while taking a task so that
-                    // probing itself stays fully parallel.
-                    let rx = task_rx.lock().unwrap_or_else(|e| e.into_inner());
-                    rx.recv()
+                let idx = next.fetch_add(1, Ordering::Relaxed);
+                let Some(entry) = cfg.entries.get(idx) else {
+                    break;
                 };
-                let Ok(entry) = entry else { break };
                 if result_tx.send(run_probe(entry, cfg, timeout, retries)).is_err() {
                     break;
                 }
@@ -47,19 +49,6 @@ pub fn run(cfg: &Config) -> io::Result<()> {
         }
         drop(result_tx);
 
-        for entry in &cfg.entries {
-            if task_tx.send(entry).is_err() {
-                return Err(io::Error::new(
-                    io::ErrorKind::BrokenPipe,
-                    "all probe workers exited unexpectedly",
-                ));
-            }
-            while let Ok(r) = result_rx.try_recv() {
-                writer.write_to(&mut out, r)?;
-            }
-        }
-        // All senders are gone now, so the workers see the disconnect and exit.
-        drop(task_tx);
         for r in result_rx {
             writer.write_to(&mut out, r)?;
         }
@@ -79,6 +68,7 @@ pub fn run(cfg: &Config) -> io::Result<()> {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::runner::Entry;
     use std::net::TcpListener;
     use std::time::Duration;
 
@@ -124,5 +114,35 @@ mod tests {
             clamp_timeout(Duration::from_millis(250)),
             Duration::from_millis(250)
         );
+    }
+
+    #[test]
+    fn atomic_dispatch_exceeding_channel_capacity_does_not_deadlock() {
+        // Exceeds 2 * DEFAULT_BATCH_SIZE (20_000): the old dual-channel loop
+        // could deadlock here; atomic index dispatch must complete cleanly.
+        let total = config::DEFAULT_BATCH_SIZE * 2 + 500;
+        let next = AtomicUsize::new(0);
+        let (tx, rx) = mpsc::sync_channel::<usize>(config::DEFAULT_BATCH_SIZE);
+        let mut count = 0usize;
+        std::thread::scope(|scope| {
+            for _ in 0..8 {
+                let tx = tx.clone();
+                let next = &next;
+                scope.spawn(move || loop {
+                    let idx = next.fetch_add(1, Ordering::Relaxed);
+                    if idx >= total {
+                        break;
+                    }
+                    if tx.send(idx).is_err() {
+                        break;
+                    }
+                });
+            }
+            drop(tx);
+            for _ in rx {
+                count += 1;
+            }
+        });
+        assert_eq!(count, total);
     }
 }

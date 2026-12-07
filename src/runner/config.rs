@@ -43,22 +43,29 @@ pub fn parse_config_file(path: impl AsRef<std::path::Path>) -> io::Result<Vec<En
     parse_entries(BufReader::new(file))
 }
 
-fn parse_entries<R: BufRead>(reader: R) -> io::Result<Vec<Entry>> {
+fn parse_entries<R: BufRead>(mut reader: R) -> io::Result<Vec<Entry>> {
     let mut entries = Vec::new();
-    for line in reader.lines() {
-        let line = line.map_err(|e| io::Error::new(e.kind(), format!("scan error: {e}")))?;
+    let mut line = String::new();
+    loop {
+        line.clear();
+        let n = reader
+            .read_line(&mut line)
+            .map_err(|e| io::Error::new(e.kind(), format!("scan error: {e}")))?;
+        if n == 0 {
+            break;
+        }
         if line.starts_with('#') || line.trim().is_empty() {
             continue;
         }
-        let fields: Vec<&str> = line.split_whitespace().collect();
-        if fields.len() != 2 {
+        let mut fields = line.split_whitespace();
+        let (Some(ip), Some(port_str), None) = (fields.next(), fields.next(), fields.next()) else {
             continue;
-        }
-        let Ok(port) = fields[1].parse::<u16>() else {
+        };
+        let Ok(port) = port_str.parse::<u16>() else {
             continue;
         };
         entries.push(Entry {
-            ip: fields[0].into(),
+            ip: ip.into(),
             port,
         });
     }
